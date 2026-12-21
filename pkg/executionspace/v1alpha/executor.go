@@ -51,7 +51,9 @@ func (h ProviderServiceHandler) ExecutorStart(w http.ResponseWriter, r *http.Req
 	defer cancelRequest()
 	logger := h.logger.WithField("identifier", identifier).WithContext(ctx)
 
-	_, span := h.getOtelTracer().Start(h.getOtelContext(ctx, r), "start_executor", trace.WithSpanKind(trace.SpanKindServer))
+	_, span := h.getOtelTracer().Start(
+		h.getOtelContext(ctx, r), "start_executor", trace.WithSpanKind(trace.SpanKindServer),
+	)
 	defer span.End()
 
 	executorName := h.provider.Executor().Name()
@@ -69,7 +71,7 @@ func (h ProviderServiceHandler) ExecutorStart(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	executor, err := h.provider.ExecutorSpec(ctx, request.ID)
+	executorSpec, err := h.provider.ExecutorSpec(ctx, request.ID)
 	if err != nil {
 		msg := fmt.Errorf("timed out when reading the %s execution space configuration from database", executorName)
 		if ctx.Err() != nil {
@@ -82,10 +84,10 @@ func (h ProviderServiceHandler) ExecutorStart(w http.ResponseWriter, r *http.Req
 		logger.WithField("user_log", true).Error(msg)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), time.Second*time.Duration(executor.Request.Timeout))
+	ctx, cancel := context.WithTimeout(r.Context(), time.Second*time.Duration(executorSpec.Request.Timeout))
 	defer cancel()
 
-	id, err := h.provider.Executor().Start(ctx, logger, executor)
+	id, err := h.provider.Executor().Start(ctx, logger, executorSpec)
 	if err != nil {
 		if ctx.Err() != nil {
 			msg := fmt.Errorf("timed out when trying to start the test execution job")
@@ -101,7 +103,7 @@ func (h ProviderServiceHandler) ExecutorStart(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	buildID, buildURL, err := h.provider.Executor().Wait(ctx, logger, id, executor)
+	buildID, buildURL, err := h.provider.Executor().Wait(ctx, logger, id, executorSpec)
 	if err != nil {
 		if cancelErr := h.provider.Executor().Cancel(context.Background(), logger, id); cancelErr != nil {
 			msg := fmt.Errorf("cancel failed: %s", cancelErr.Error())
@@ -121,9 +123,9 @@ func (h ProviderServiceHandler) ExecutorStart(w http.ResponseWriter, r *http.Req
 		h.recordOtelException(span, msg)
 		return
 	}
-	executor.BuildID = buildID
+	executorSpec.BuildID = buildID
 
-	if err := h.provider.SaveExecutor(ctx, *executor); err != nil {
+	if err := h.provider.SaveExecutor(ctx, *executorSpec); err != nil {
 		logger.Error(err.Error())
 		if cancelErr := h.provider.Executor().Stop(context.Background(), logger, buildID); cancelErr != nil {
 			msg := fmt.Errorf("cancel failed: %s", cancelErr.Error())
@@ -144,7 +146,7 @@ func (h ProviderServiceHandler) ExecutorStart(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	subSuiteState := state{ExecutorSpec: executor}
+	subSuiteState := state{ExecutorSpec: executorSpec}
 	if err = subSuiteState.waitStart(ctx, h.cfg, logger, h.provider.Executor()); err != nil {
 		if cancelErr := h.provider.Executor().Stop(context.Background(), logger, buildID); cancelErr != nil {
 			msg := fmt.Errorf("cancel failed: %s", cancelErr.Error())
@@ -180,9 +182,12 @@ type state struct {
 }
 
 // getSubSuite gets a sub suite from event repository
-func (s *state) getSubSuite(ctx context.Context, cfg config.ExecutionSpaceConfig) (*eiffelevents.TestSuiteStartedV3, error) {
+func (s *state) getSubSuite(
+	ctx context.Context, cfg config.ExecutionSpaceConfig,
+) (*eiffelevents.TestSuiteStartedV3, error) {
 	if s.environment == nil {
-		event, err := eventrepository.EnvironmentDefined(ctx, cfg.EiffelGoerURL(), s.ExecutorSpec.Instructions.Environment["ENVIRONMENT_ID"])
+		environmentID := s.ExecutorSpec.Instructions.Environment["ENVIRONMENT_ID"]
+		event, err := eventrepository.EnvironmentDefined(ctx, cfg.EiffelGoerURL(), environmentID)
 		if err != nil {
 			return nil, err
 		}
@@ -206,11 +211,13 @@ func (s *state) getSubSuite(ctx context.Context, cfg config.ExecutionSpaceConfig
 }
 
 // waitStart waits for a job to start completely
-func (s *state) waitStart(ctx context.Context, cfg config.ExecutionSpaceConfig, logger *logrus.Entry, executor executor.Executor) error {
+func (s *state) waitStart(
+	ctx context.Context, cfg config.ExecutionSpaceConfig, logger *logrus.Entry, testRunner executor.Executor,
+) error {
 	var event *eiffelevents.TestSuiteStartedV3
 	var err error
 	if err = retry.Constant(ctx, 5*time.Second, func(ctx context.Context) error {
-		alive, err := executor.Alive(ctx, logger, s.ExecutorSpec.BuildID)
+		alive, err := testRunner.Alive(ctx, logger, s.ExecutorSpec.BuildID)
 		if err != nil {
 			logger.Errorf("Retrying - %s", err.Error())
 			// TODO: Verify that this is retryable

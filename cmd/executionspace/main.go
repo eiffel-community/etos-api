@@ -70,8 +70,8 @@ func main() {
 
 	log.Info("Loading v1alpha routes")
 	executionSpaceEtcdTreePrefix := "/execution-space"
-	provider := provider.Kubernetes{}.New(etcd.New(cfg, logger, executionSpaceEtcdTreePrefix), cfg)
-	providerServiceApp := providerservice.New(cfg, log, provider, ctx)
+	kubernetesProvider := provider.Kubernetes{}.New(etcd.New(cfg, logger, executionSpaceEtcdTreePrefix), cfg)
+	providerServiceApp := providerservice.New(cfg, log, kubernetesProvider, ctx)
 	defer providerServiceApp.Close()
 	handler := application.New(providerServiceApp)
 
@@ -123,7 +123,8 @@ func fileLogging(cfg config.Config) logrus.Hook {
 func remoteLogging(cfg config.ExecutionSpaceConfig) *rabbitmq.Publisher {
 	if cfg.RabbitMQHookURL() != "" {
 		if cfg.RabbitMQHookExchangeName() == "" {
-			panic("-rabbitmq_hook_exchange (env:ETOS_RABBITMQ_EXCHANGE) must be set when using -rabbitmq_hook_url (env:ETOS_RABBITMQ_URL)")
+			panic("-rabbitmq_hook_exchange (env:ETOS_RABBITMQ_EXCHANGE) must be set " +
+				"when using -rabbitmq_hook_url (env:ETOS_RABBITMQ_URL)")
 		}
 		publisher := rabbitmq.NewPublisher(rabbitmq.PublisherConfig{
 			URL:          cfg.RabbitMQHookURL(),

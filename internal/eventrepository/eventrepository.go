@@ -30,6 +30,11 @@ type environmentResponse struct {
 	Items []eiffelevents.EnvironmentDefinedV3 `json:"items"`
 }
 
+const (
+	metaID   = "meta.id"
+	metaType = "meta.type"
+)
+
 type testSuiteResponse struct {
 	Items []eiffelevents.TestSuiteStartedV3 `json:"items"`
 }
@@ -40,7 +45,7 @@ type activityResponse struct {
 
 // ActivityTriggered returns an activity triggered event from the event repository
 func ActivityTriggered(ctx context.Context, eventRepositoryURL string, id string) (*eiffelevents.ActivityTriggeredV4, error) {
-	query := map[string]string{"meta.id": id, "meta.type": "EiffelActivityTriggeredEvent"}
+	query := map[string]string{metaID: id, metaType: "EiffelActivityTriggeredEvent"}
 	body, err := getEvents(ctx, eventRepositoryURL, query)
 	if err != nil {
 		return nil, err
@@ -63,7 +68,7 @@ func MainSuiteStarted(ctx context.Context, eventRepositoryURL string, id string)
 	}
 	testSuiteID := activity.Links.FindFirst("CONTEXT")
 
-	query := map[string]string{"meta.id": testSuiteID, "meta.type": "EiffelTestSuiteStartedEvent"}
+	query := map[string]string{metaID: testSuiteID, metaType: "EiffelTestSuiteStartedEvent"}
 	body, err := getEvents(ctx, eventRepositoryURL, query)
 	if err != nil {
 		return nil, err
@@ -80,7 +85,7 @@ func MainSuiteStarted(ctx context.Context, eventRepositoryURL string, id string)
 
 // TestSuiteStarted returns a test suite started event from the event repository
 func TestSuiteStarted(ctx context.Context, eventRepositoryURL string, id string, name string) (*eiffelevents.TestSuiteStartedV3, error) {
-	query := map[string]string{"links.target": id, "meta.type": "EiffelTestSuiteStartedEvent", "data.name": name}
+	query := map[string]string{"links.target": id, metaType: "EiffelTestSuiteStartedEvent", "data.name": name}
 	body, err := getEvents(ctx, eventRepositoryURL, query)
 	if err != nil {
 		return nil, err
@@ -97,7 +102,7 @@ func TestSuiteStarted(ctx context.Context, eventRepositoryURL string, id string,
 
 // EnvironmentDefined returns an environment defined event from the event repository
 func EnvironmentDefined(ctx context.Context, eventRepositoryURL string, id string) (*eiffelevents.EnvironmentDefinedV3, error) {
-	query := map[string]string{"meta.id": id, "meta.type": "EiffelEnvironmentDefinedEvent"}
+	query := map[string]string{metaID: id, metaType: "EiffelEnvironmentDefinedEvent"}
 	body, err := getEvents(ctx, eventRepositoryURL, query)
 	if err != nil {
 		return nil, err

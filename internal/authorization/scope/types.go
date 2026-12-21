@@ -16,6 +16,7 @@
 package scope
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -31,7 +32,7 @@ type (
 
 // Format a scope to be used in a JWT.
 func (s Scope) Format() string {
-	var str []string
+	str := make([]string, 0, len(s))
 	for _, sc := range s {
 		str = append(str, string(sc))
 	}
@@ -40,18 +41,13 @@ func (s Scope) Format() string {
 
 // Has checks if a scope has a specific action + resource.
 func (s Scope) Has(scope Var) bool {
-	for _, sc := range s {
-		if scope == sc {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s, scope)
 }
 
 // Parse a scope string and return a Scope.
 func Parse(scope string) Scope {
 	split := strings.Split(scope, " ")
-	var s Scope
+	s := make(Scope, 0, len(split))
 	for _, sc := range split {
 		s = append(s, Var(sc))
 	}

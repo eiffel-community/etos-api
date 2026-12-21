@@ -50,7 +50,7 @@ func TestNewToken(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			tokenString, err := authorizer.NewToken(testCase.name, testCase.scope, time.Now().Add(time.Second*5))
 			assert.NoError(t, err)
-			token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
+			token, err := jwt.Parse(tokenString, func(token *jwt.Token) (any, error) {
 				return publicKey, nil
 			})
 			require.NoError(t, err)

@@ -32,7 +32,7 @@ import (
 
 // Cache entry with TTL
 type cacheEntry struct {
-	data      interface{}
+	data      any
 	timestamp time.Time
 }
 
@@ -242,7 +242,7 @@ func (k *Kubernetes) getJobsByIdentifier(ctx context.Context, client *kubernetes
 	}
 
 	// Try different labels for backward compatibility:
-	var labelKeyPairs []map[string]string
+	labelKeyPairs := make([]map[string]string, 0, 2)
 
 	// v1alpha+ labels
 	labelKeyPairs = append(labelKeyPairs, map[string]string{

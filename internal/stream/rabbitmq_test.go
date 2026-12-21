@@ -27,6 +27,13 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+const (
+	testIdentifier = "run-a"
+	testEventType  = "log"
+	testEventMeta  = "info"
+	identifierKey  = "identifier"
+)
+
 // TestRabbitMQStreamHandleMessageScopesToIdentifier tests that a RabbitMQ stream only forwards
 // events for its requested identifier, with or without optional filters, and that fully qualified
 // filters for another identifier cannot broaden access.
@@ -39,35 +46,35 @@ func TestRabbitMQStreamHandleMessageScopesToIdentifier(t *testing.T) {
 		eventMeta string
 		want      bool
 	}{
-		{name: "unfiltered matching run", eventID: "run-a", want: true},
+		{name: "unfiltered matching run", eventID: testIdentifier, want: true},
 		{name: "unfiltered other run", eventID: "run-b"},
 		{
 			name:      "matching optional filter",
 			filter:    []string{"run-a.log.info"},
-			eventID:   "run-a",
-			eventType: "log",
-			eventMeta: "info",
+			eventID:   testIdentifier,
+			eventType: testEventType,
+			eventMeta: testEventMeta,
 			want:      true,
 		},
 		{
 			name:      "fully qualified cross-run filter cannot broaden access",
 			filter:    []string{"run-b.log.info"},
 			eventID:   "run-b",
-			eventType: "log",
-			eventMeta: "info",
+			eventType: testEventType,
+			eventMeta: testEventMeta,
 		},
 		{
 			name:      "fully qualified filter for another run excludes requested run event",
 			filter:    []string{"run-b.log.info"},
-			eventID:   "run-a",
-			eventType: "log",
-			eventMeta: "info",
+			eventID:   testIdentifier,
+			eventType: testEventType,
+			eventMeta: testEventMeta,
 		},
 		{
 			name:      "optional filter excludes event",
 			filter:    []string{"run-a.log.info"},
-			eventID:   "run-a",
-			eventType: "log",
+			eventID:   testIdentifier,
+			eventType: testEventType,
 			eventMeta: "debug",
 		},
 	}
@@ -77,7 +84,7 @@ func TestRabbitMQStreamHandleMessageScopesToIdentifier(t *testing.T) {
 			received := make(chan Message, 1)
 			s := &RabbitMQStream{
 				logger:     logrus.NewEntry(logrus.New()),
-				identifier: "run-a",
+				identifier: testIdentifier,
 				options:    stream.NewConsumerOptions(),
 			}
 
@@ -85,9 +92,9 @@ func TestRabbitMQStreamHandleMessageScopesToIdentifier(t *testing.T) {
 			s.WithFilter(tt.filter)
 			message := &amqp.Message{
 				ApplicationProperties: map[string]any{
-					"identifier": tt.eventID,
-					"type":       tt.eventType,
-					"meta":       tt.eventMeta,
+					identifierKey: tt.eventID,
+					"type":        tt.eventType,
+					"meta":        tt.eventMeta,
 				},
 				Data: [][]byte{[]byte("event payload")},
 			}
@@ -110,14 +117,14 @@ func TestRabbitMQStreamHandleMessageScopesToIdentifier(t *testing.T) {
 func TestRabbitMQStreamHandleMessageCancelUnblocksSend(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &RabbitMQStream{
-		identifier: "run-a",
+		identifier: testIdentifier,
 		channel:    make(chan Message),
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		s.handleMessage(ctx, 0, &amqp.Message{
-			ApplicationProperties: map[string]any{"identifier": "run-a"},
+			ApplicationProperties: map[string]any{identifierKey: testIdentifier},
 			Data:                  [][]byte{[]byte("payload")},
 		})
 	}()
@@ -151,8 +158,7 @@ func TestNotifyCloseCancelUnblocksSend(t *testing.T) {
 // TestNotifyCloseForwardsBrokerError checks the registered notification is
 // delivered without requiring a receiver to be ready at the same instant.
 func TestNotifyCloseForwardsBrokerError(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	notifications := make(chan stream.Event, 1)
 	result := make(chan error, 1)
 	brokerErr := errors.New("broker closed")
@@ -176,12 +182,12 @@ func TestRabbitMQStreamHandleMessageJoinsDataSections(t *testing.T) {
 	received := make(chan Message, 2)
 	s := &RabbitMQStream{
 		logger:     logrus.NewEntry(logrus.New()),
-		identifier: "run-a",
+		identifier: testIdentifier,
 		options:    stream.NewConsumerOptions(),
 	}
 	s.WithChannel(received)
 	s.handleMessage(context.Background(), 7, &amqp.Message{
-		ApplicationProperties: map[string]any{"identifier": "run-a"},
+		ApplicationProperties: map[string]any{identifierKey: testIdentifier},
 		Data:                  [][]byte{[]byte(`{"event":`), []byte(`"ping"}`)},
 	})
 	assert.Equal(t, Message{Offset: 7, Data: []byte(`{"event":"ping"}`)}, <-received)

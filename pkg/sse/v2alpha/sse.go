@@ -66,7 +66,9 @@ func (a *Application) Close() {
 }
 
 // New returns a new Application object/struct.
-func New(ctx context.Context, cfg config.SSEConfig, log *logrus.Entry, streamer stream.Streamer, telemetry *metrics.SSEMetrics) *Application {
+func New(
+	ctx context.Context, cfg config.SSEConfig, log *logrus.Entry, streamer stream.Streamer, telemetry *metrics.SSEMetrics,
+) *Application {
 	ctx, cancel := context.WithCancel(ctx)
 	if telemetry == nil {
 		telemetry = metrics.NewSSEMetrics()
@@ -84,8 +86,12 @@ func New(ctx context.Context, cfg config.SSEConfig, log *logrus.Entry, streamer 
 // LoadRoutes loads all the v2alpha routes.
 func (a *Application) LoadRoutes(router *httprouter.Router) {
 	handler := &Handler{a.logger, a.cfg, a.ctx, a.streamer, a.metrics}
-	router.GET("/sse/v2alpha/selftest/ping", a.metrics.Wrap("/sse/v2alpha/selftest/ping", http.MethodGet, handler.Selftest))
-	router.GET("/sse/v2alpha/events/:identifier", a.metrics.Wrap("/sse/v2alpha/events/:identifier", http.MethodGet, handler.GetEvents))
+	const (
+		pingRoute   = "/sse/v2alpha/selftest/ping"
+		eventsRoute = "/sse/v2alpha/events/:identifier"
+	)
+	router.GET(pingRoute, a.metrics.Wrap(pingRoute, http.MethodGet, handler.Selftest))
+	router.GET(eventsRoute, a.metrics.Wrap(eventsRoute, http.MethodGet, handler.GetEvents))
 }
 
 // Selftest is a handler to just return 204.
@@ -154,7 +160,10 @@ func resumeOffset(streamer stream.Stream, lastID int64) (offset int64, retry boo
 // message at offset 0 could not be told apart from a new client. Pings carry the ID of the
 // stream position when it is greater than the last ID sent, which lets clients resume after
 // messages that were filtered out.
-func (h Handler) subscribe(ctx context.Context, logger *logrus.Entry, streamer stream.Stream, ch chan<- events.Event, lastID int64, filter []string) {
+func (h Handler) subscribe(
+	ctx context.Context, logger *logrus.Entry, streamer stream.Stream,
+	ch chan<- events.Event, lastID int64, filter []string,
+) {
 	defer close(ch)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

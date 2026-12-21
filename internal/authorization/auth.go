@@ -95,7 +95,7 @@ func (a Authorizer) NewToken(identifier string, tokenScope scope.Scope, expire t
 
 // VerifyToken verifies that a token is properly signed with a specific signing key and has not expired.
 func (a Authorizer) VerifyToken(tokenString string) (*jwt.Token, error) {
-	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
+	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (any, error) {
 		return a.publicKey, nil
 	})
 	if err != nil {

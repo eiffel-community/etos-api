@@ -82,7 +82,7 @@ func (e providerCore) Status(logger *logrus.Entry, ctx context.Context, id uuid.
 			}, err
 		}
 
-		executor, err := e.ExecutorSpec(ctx, id)
+		executorSpec, err := e.ExecutorSpec(ctx, id)
 		if err != nil {
 			return &executionspace.ExecutionSpace{
 				ID:          id,
@@ -90,7 +90,7 @@ func (e providerCore) Status(logger *logrus.Entry, ctx context.Context, id uuid.
 				Description: err.Error(),
 			}, err
 		}
-		executionSpace.Executors = append(executionSpace.Executors, *executor)
+		executionSpace.Executors = append(executionSpace.Executors, *executorSpec)
 	}
 	return executionSpace, nil
 }
@@ -111,9 +111,9 @@ func (e providerCore) Checkout(logger *logrus.Entry, ctx context.Context, cfg Ex
 	defer cancel()
 
 	for i := 0; i < cfg.Amount; i++ {
-		executor := executionspace.NewExecutorSpec(e.url, cfg.ETOSIdentifier, cfg.TestRunner, cfg.Environment, ctx)
-		executionSpace.Add(executor)
-		if err := e.SaveExecutor(ctx, executor); err != nil {
+		executorSpec := executionspace.NewExecutorSpec(e.url, cfg.ETOSIdentifier, cfg.TestRunner, cfg.Environment, ctx)
+		executionSpace.Add(executorSpec)
+		if err := e.SaveExecutor(ctx, executorSpec); err != nil {
 			if failErr := executionSpace.Fail(client, err); failErr != nil {
 				logger.Errorf("failed to write failure status to RedisDB - Reason: %s", failErr.Error())
 			}
@@ -135,9 +135,9 @@ func (e providerCore) Checkout(logger *logrus.Entry, ctx context.Context, cfg Ex
 func (e providerCore) Checkin(logger *logrus.Entry, ctx context.Context, executors []executionspace.ExecutorSpec) error {
 	e.active.Add(1)
 	defer e.active.Done()
-	for _, executor := range executors {
-		client := e.db.Open(ctx, executor.ID)
-		if err := executor.Delete(client); err != nil {
+	for _, executorSpec := range executors {
+		client := e.db.Open(ctx, executorSpec.ID)
+		if err := executorSpec.Delete(client); err != nil {
 			return err
 		}
 	}

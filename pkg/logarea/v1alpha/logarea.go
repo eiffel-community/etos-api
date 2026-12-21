@@ -144,7 +144,7 @@ func (h *LogAreaHandler) Upload(w http.ResponseWriter, r *http.Request, ps httpr
 }
 
 // respondWithJSON writes a JSON response with a status code to the HTTP ResponseWriter.
-func respondWithJSON(w http.ResponseWriter, code int, payload interface{}) {
+func respondWithJSON(w http.ResponseWriter, code int, payload any) {
 	response, _ := json.Marshal(payload)
 
 	w.Header().Set("Content-Type", "application/json")

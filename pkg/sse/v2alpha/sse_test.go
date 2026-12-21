@@ -44,6 +44,17 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
+const (
+	identifierParam   = "identifier"
+	testRunIdentifier = "run"
+	helloWorldEvent   = `{"event":"message","data":{"message":"hello world","name":"etos",` +
+		`"@timestamp":"2026-08-31T10:00:00Z"}}`
+	helloEvent = `{"event":"message","data":{"message":"hello","name":"etos",` +
+		`"@timestamp":"2026-08-31T10:00:00Z"}}`
+	againEvent = `{"event":"message","data":{"message":"again","name":"etos",` +
+		`"@timestamp":"2026-08-31T10:00:00Z"}}`
+)
+
 type cfg struct {
 	config.Config
 }
@@ -121,7 +132,7 @@ func (c cfg) RabbitMQStreamName() string {
 // TestSSEGetEvents tests that a client can subscribe to an SSE stream and get events.
 func TestSSEGetEvents(t *testing.T) {
 	t.Setenv("ETOS_CLUSTER", "")
-	data := []byte(`{"event":"message","data":{"message":"hello world","name":"etos","@timestamp":"2026-08-31T10:00:00Z"}}`)
+	data := []byte(helloWorldEvent)
 	testrunID := filepath.Join(t.TempDir(), "test_sse_get_events")
 	assert.NoError(t, os.WriteFile(testrunID, data, 0644))
 	ctx, done := context.WithTimeout(context.Background(), time.Second*1)
@@ -131,12 +142,18 @@ func TestSSEGetEvents(t *testing.T) {
 	streamer, err := stream.NewFileStreamer(100*time.Millisecond, log)
 	assert.NoError(t, err)
 	reader, provider := newTestMetrics()
-	handler := Handler{logger: log, cfg: &cfg{}, ctx: context.Background(), streamer: streamer, metrics: metrics.NewSSEMetricsWithMeter(provider.Meter("test"))}
+	handler := Handler{
+		logger:   log,
+		cfg:      &cfg{},
+		ctx:      context.Background(),
+		streamer: streamer,
+		metrics:  metrics.NewSSEMetricsWithMeter(provider.Meter("test")),
+	}
 	responseRecorder := httptest.NewRecorder()
 	request := httptest.NewRequest("GET", fmt.Sprintf("/v2alpha/events/%s", testrunID), nil)
 	request.Header.Set("Last-Event-ID", "0")
 	request = request.WithContext(ctx)
-	ps := httprouter.Params{httprouter.Param{Key: "identifier", Value: testrunID}}
+	ps := httprouter.Params{httprouter.Param{Key: identifierParam, Value: testrunID}}
 	handler.GetEvents(responseRecorder, request, ps)
 
 	assert.Equal(t, http.StatusOK, responseRecorder.Code)
@@ -150,7 +167,9 @@ data: {"@timestamp":"2026-08-31T10:00:00Z","message":"hello world","name":"etos"
 `))
 	cluster := attribute.String("etos_cluster", "unassigned")
 	assert.EqualValues(t, 0, sumValue(t, reader, "etos_sse.connections.active", cluster))
-	assert.EqualValues(t, 1, sumValue(t, reader, "etos_sse.disconnects", cluster, attribute.String("reason", "client_disconnect")))
+	assert.EqualValues(t, 1, sumValue(
+		t, reader, "etos_sse.disconnects", cluster, attribute.String("reason", "client_disconnect"),
+	))
 	assert.EqualValues(t, 1, sumValue(t, reader, "etos_sse.reconnects", cluster))
 }
 
@@ -194,11 +213,17 @@ func TestSSEGetEventsDropsInvalid(t *testing.T) {
 	log := logrus.WithFields(logrus.Fields{})
 	streamer, err := stream.NewFileStreamer(100*time.Millisecond, log)
 	assert.NoError(t, err)
-	handler := Handler{logger: log, cfg: &cfg{}, ctx: context.Background(), streamer: streamer, metrics: metrics.NewSSEMetrics()}
+	handler := Handler{
+		logger:   log,
+		cfg:      &cfg{},
+		ctx:      context.Background(),
+		streamer: streamer,
+		metrics:  metrics.NewSSEMetrics(),
+	}
 	responseRecorder := httptest.NewRecorder()
 	request := httptest.NewRequest("GET", fmt.Sprintf("/v2alpha/events/%s", testrunID), nil)
 	request = request.WithContext(ctx)
-	ps := httprouter.Params{httprouter.Param{Key: "identifier", Value: testrunID}}
+	ps := httprouter.Params{httprouter.Param{Key: identifierParam, Value: testrunID}}
 	handler.GetEvents(responseRecorder, request, ps)
 
 	assert.Equal(t, http.StatusOK, responseRecorder.Code)
@@ -234,10 +259,16 @@ func TestSSEGetEventsStreamUnavailable(t *testing.T) {
 	backendErr := errors.New("dial tcp rabbitmq.internal:5552: connection refused")
 	log := logrus.WithFields(logrus.Fields{})
 	reader, provider := newTestMetrics()
-	handler := Handler{logger: log, cfg: &cfg{}, ctx: context.Background(), streamer: unavailableStreamer{err: backendErr}, metrics: metrics.NewSSEMetricsWithMeter(provider.Meter("test"))}
+	handler := Handler{
+		logger:   log,
+		cfg:      &cfg{},
+		ctx:      context.Background(),
+		streamer: unavailableStreamer{err: backendErr},
+		metrics:  metrics.NewSSEMetricsWithMeter(provider.Meter("test")),
+	}
 	responseRecorder := httptest.NewRecorder()
 	request := httptest.NewRequest("GET", "/v2alpha/events/test_sse_stream_unavailable", nil)
-	ps := httprouter.Params{httprouter.Param{Key: "identifier", Value: "test_sse_stream_unavailable"}}
+	ps := httprouter.Params{httprouter.Param{Key: identifierParam, Value: "test_sse_stream_unavailable"}}
 	handler.GetEvents(responseRecorder, request, ps)
 
 	assert.Equal(t, http.StatusServiceUnavailable, responseRecorder.Code)
@@ -245,7 +276,10 @@ func TestSSEGetEventsStreamUnavailable(t *testing.T) {
 	body := responseRecorder.Body.String()
 	assert.Equal(t, "event stream is temporarily unavailable\n", body)
 	assert.NotContains(t, body, "rabbitmq.internal")
-	assert.EqualValues(t, 1, sumValue(t, reader, "etos_sse.errors", attribute.String("etos_cluster", "unassigned"), attribute.String("category", "backend_failure")))
+	assert.EqualValues(t, 1, sumValue(
+		t, reader, "etos_sse.errors",
+		attribute.String("etos_cluster", "unassigned"), attribute.String("category", "backend_failure"),
+	))
 }
 
 // TestSSEGetEventsShuttingDown tests that a stream is not started when the application is
@@ -260,7 +294,7 @@ func TestSSEGetEventsShuttingDown(t *testing.T) {
 	handler := Handler{log, &cfg{}, appCtx, streamer, metrics.NewSSEMetrics()}
 	responseRecorder := httptest.NewRecorder()
 	request := httptest.NewRequest("GET", "/v2alpha/events/test_sse_shutting_down", nil)
-	ps := httprouter.Params{httprouter.Param{Key: "identifier", Value: "test_sse_shutting_down"}}
+	ps := httprouter.Params{httprouter.Param{Key: identifierParam, Value: "test_sse_shutting_down"}}
 	handler.GetEvents(responseRecorder, request, ps)
 
 	assert.Equal(t, http.StatusServiceUnavailable, responseRecorder.Code)
@@ -271,14 +305,14 @@ func TestSSEGetEventsInvalidForm(t *testing.T) {
 	handler := Handler{logger: logrus.NewEntry(logrus.New()), ctx: context.Background()}
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/v2alpha/events/run?filter=%zz", nil)
-	handler.GetEvents(recorder, request, httprouter.Params{{Key: "identifier", Value: "run"}})
+	handler.GetEvents(recorder, request, httprouter.Params{{Key: identifierParam, Value: testRunIdentifier}})
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
 }
 
 // TestSSEGetEventsShutdownAbortsStream tests that an active stream is aborted, rather than
 // ended cleanly, when the application shuts down, so that clients reconnect.
 func TestSSEGetEventsShutdownAbortsStream(t *testing.T) {
-	data := []byte(`{"event":"message","data":{"message":"hello world","name":"etos","@timestamp":"2026-08-31T10:00:00Z"}}`)
+	data := []byte(helloWorldEvent)
 	testrunID := "test_sse_shutdown_aborts_stream"
 	require.NoError(t, os.WriteFile(testrunID, data, 0644))
 	defer func() {
@@ -418,7 +452,7 @@ func TestSubscribeCancelUnblocksEventSend(t *testing.T) {
 	}
 	sent := make(chan struct{})
 	go func() {
-		s.channel <- stream.Message{Data: []byte(`{"event":"message","data":{"message":"hello","name":"etos","@timestamp":"2026-08-31T10:00:00Z"}}`)}
+		s.channel <- stream.Message{Data: []byte(helloEvent)}
 		close(sent)
 	}()
 	select {
@@ -445,13 +479,18 @@ func TestGetEventsWriteFailureClosesStream(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	s := &controlledStream{closed: make(chan struct{}), channelReady: make(chan struct{})}
-	h := Handler{logger: logrus.NewEntry(logrus.New()), ctx: context.Background(), streamer: &controlledStreamer{stream: s}, metrics: metrics.NewSSEMetrics()}
+	h := Handler{
+		logger:   logrus.NewEntry(logrus.New()),
+		ctx:      context.Background(),
+		streamer: &controlledStreamer{stream: s},
+		metrics:  metrics.NewSSEMetrics(),
+	}
 	w := &failingWriter{written: make(chan struct{})}
 	request := httptest.NewRequest(http.MethodGet, "/sse/v2alpha/events/run", nil).WithContext(ctx)
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		h.GetEvents(w, request, httprouter.Params{{Key: "identifier", Value: "run"}})
+		h.GetEvents(w, request, httprouter.Params{{Key: identifierParam, Value: testRunIdentifier}})
 	}()
 	select {
 	case <-s.channelReady:
@@ -461,7 +500,7 @@ func TestGetEventsWriteFailureClosesStream(t *testing.T) {
 
 	sent := make(chan struct{})
 	go func() {
-		s.channel <- stream.Message{Data: []byte(`{"event":"message","data":{"message":"hello","name":"etos","@timestamp":"2026-08-31T10:00:00Z"}}`)}
+		s.channel <- stream.Message{Data: []byte(helloEvent)}
 		close(sent)
 	}()
 	select {
@@ -501,7 +540,12 @@ func TestGetEventsShutdownWithSlowWriters(t *testing.T) {
 		w := &blockingWriter{entered: make(chan struct{}), release: make(chan struct{})}
 		writers[i] = w
 		finished[i] = make(chan struct{})
-		h := Handler{logger: logrus.NewEntry(logrus.New()), ctx: appCtx, streamer: &controlledStreamer{stream: s}, metrics: metrics.NewSSEMetrics()}
+		h := Handler{
+			logger:   logrus.NewEntry(logrus.New()),
+			ctx:      appCtx,
+			streamer: &controlledStreamer{stream: s},
+			metrics:  metrics.NewSSEMetrics(),
+		}
 		go func(done chan struct{}) {
 			defer close(done)
 			// Shutdown aborts the response with http.ErrAbortHandler.
@@ -511,14 +555,14 @@ func TestGetEventsShutdownWithSlowWriters(t *testing.T) {
 				}
 			}()
 			h.GetEvents(w, httptest.NewRequest(http.MethodGet, "/sse/v2alpha/events/run", nil),
-				httprouter.Params{{Key: "identifier", Value: "run"}})
+				httprouter.Params{{Key: identifierParam, Value: testRunIdentifier}})
 		}(finished[i])
 		select {
 		case <-s.channelReady:
 		case <-time.After(time.Second):
 			t.Fatal("subscriber did not start")
 		}
-		s.channel <- stream.Message{Data: []byte(`{"event":"message","data":{"message":"hello","name":"etos","@timestamp":"2026-08-31T10:00:00Z"}}`)}
+		s.channel <- stream.Message{Data: []byte(helloEvent)}
 		select {
 		case <-w.entered:
 		case <-time.After(time.Second):
@@ -526,7 +570,7 @@ func TestGetEventsShutdownWithSlowWriters(t *testing.T) {
 		}
 	}
 	for _, s := range streams {
-		s.channel <- stream.Message{Data: []byte(`{"event":"message","data":{"message":"again","name":"etos","@timestamp":"2026-08-31T10:00:00Z"}}`)}
+		s.channel <- stream.Message{Data: []byte(againEvent)}
 	}
 	shutdown()
 	for i, s := range streams {
@@ -566,7 +610,7 @@ func getEvents(t *testing.T, testrunID string, lines string, lastEventID string)
 		request.Header.Set("Last-Event-ID", lastEventID)
 	}
 	request = request.WithContext(ctx)
-	ps := httprouter.Params{httprouter.Param{Key: "identifier", Value: testrunID}}
+	ps := httprouter.Params{httprouter.Param{Key: identifierParam, Value: testrunID}}
 	handler.GetEvents(responseRecorder, request, ps)
 	assert.Equal(t, http.StatusOK, responseRecorder.Code)
 	return responseRecorder.Body.String()
@@ -661,7 +705,7 @@ func getFakeEvents(t *testing.T, fake *fakeStream, lastEventID string, timeout t
 		request.Header.Set("Last-Event-ID", lastEventID)
 	}
 	request = request.WithContext(ctx)
-	ps := httprouter.Params{httprouter.Param{Key: "identifier", Value: "fake"}}
+	ps := httprouter.Params{httprouter.Param{Key: identifierParam, Value: "fake"}}
 	handler.GetEvents(responseRecorder, request, ps)
 	assert.Equal(t, http.StatusOK, responseRecorder.Code)
 	return responseRecorder.Body.String()

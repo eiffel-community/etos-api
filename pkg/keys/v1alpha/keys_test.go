@@ -69,7 +69,8 @@ func TestCreateNew(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// TestCreateNewWrongScope tests that it is not possible to create a new token if the scope is outside of anonymous access.
+// TestCreateNewWrongScope tests that it is not possible to create a new token if the scope is
+// outside of anonymous access.
 func TestCreateNewWrongScope(t *testing.T) {
 	log := logrus.WithFields(logrus.Fields{})
 	priv, pub, err := test.NewKeys()

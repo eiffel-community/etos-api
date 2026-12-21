@@ -52,7 +52,9 @@ func (a *Application) Close() {
 }
 
 // New returns a new Application object/struct.
-func New(ctx context.Context, cfg config.KeyConfig, log *logrus.Entry, authorizer *auth.Authorizer) application.Application {
+func New(
+	ctx context.Context, cfg config.KeyConfig, log *logrus.Entry, authorizer *auth.Authorizer,
+) application.Application {
 	ctx, cancel := context.WithCancel(ctx)
 	return &Application{
 		logger:     log,

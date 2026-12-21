@@ -91,11 +91,11 @@ func (k KubernetesExecutor) Name() string {
 func (k KubernetesExecutor) Start(ctx context.Context, logger *logrus.Entry, executorSpec *executionspace.ExecutorSpec) (string, error) {
 	jobName := fmt.Sprintf("etr-%s", executorSpec.ID)
 	logger.WithField("user_log", true).Infof("Starting up a test runner with id %s on Kubernetes", jobName)
-	var envs []corev1.EnvVar
+	envs := make([]corev1.EnvVar, 0, len(executorSpec.Instructions.Environment))
 	for key, value := range executorSpec.Instructions.Environment {
 		envs = append(envs, corev1.EnvVar{Name: key, Value: value})
 	}
-	var args []string
+	args := make([]string, 0, len(executorSpec.Instructions.Parameters))
 	for key, value := range executorSpec.Instructions.Parameters {
 		args = append(args, fmt.Sprintf("%s=%s", key, value))
 	}

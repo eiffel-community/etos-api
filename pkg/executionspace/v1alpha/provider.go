@@ -151,11 +151,13 @@ func (a *ProviderServiceApplication) Close() {
 }
 
 // New returns a new ProviderServiceApplication object/struct
-func New(cfg config.ExecutionSpaceConfig, log *logrus.Entry, provider provider.Provider, ctx context.Context) application.Application {
+func New(
+	cfg config.ExecutionSpaceConfig, logger *logrus.Entry, executionSpaceProvider provider.Provider, ctx context.Context,
+) application.Application {
 	return &ProviderServiceApplication{
-		logger:   log,
+		logger:   logger,
 		cfg:      cfg,
-		provider: provider,
+		provider: executionSpaceProvider,
 		wg:       &sync.WaitGroup{},
 	}
 }
@@ -168,7 +170,10 @@ func (a ProviderServiceApplication) LoadRoutes(router *httprouter.Router) {
 	router.GET("/executionspace/status", handler.panicRecovery(handler.timeoutHandler(handler.Status)))
 	router.POST("/executionspace/stop", handler.panicRecovery(handler.timeoutHandler(handler.Stop)))
 
-	router.POST(fmt.Sprintf("/executionspace/v1alpha/executor/%s", a.provider.Executor().Name()), handler.panicRecovery(handler.timeoutHandler(handler.ExecutorStart)))
+	router.POST(
+		fmt.Sprintf("/executionspace/v1alpha/executor/%s", a.provider.Executor().Name()),
+		handler.panicRecovery(handler.timeoutHandler(handler.ExecutorStart)),
+	)
 	a.initTracer()
 }
 
@@ -234,7 +239,9 @@ func (h ProviderServiceHandler) Start(w http.ResponseWriter, r *http.Request, ps
 	})
 	span.SetAttributes(attribute.Int("etos.execution_space_provider.checkout.maximum_amount", startReq.MaximumAmount))
 	span.SetAttributes(attribute.String("etos.execution_space_provider.checkout.test_runner", startReq.TestRunner))
-	span.SetAttributes(attribute.String("etos.execution_space_provider.checkout.environment", fmt.Sprintf("%v", startReq.Environment)))
+	span.SetAttributes(attribute.String(
+		"etos.execution_space_provider.checkout.environment", fmt.Sprintf("%v", startReq.Environment),
+	))
 	span.SetAttributes(attribute.String("etos.execution_space_provider.checkout.id", checkoutId.String()))
 
 	RespondWithJSON(w, http.StatusOK, StartResponse{ID: checkoutId})
@@ -245,7 +252,9 @@ func (h ProviderServiceHandler) Status(w http.ResponseWriter, r *http.Request, p
 	identifier := r.Header.Get("X-Etos-Id")
 	logger := h.logger.WithField("identifier", identifier).WithContext(r.Context())
 
-	ctx, span := h.getOtelTracer().Start(h.getOtelContext(context.Background(), r), "status", trace.WithSpanKind(trace.SpanKindServer))
+	ctx, span := h.getOtelTracer().Start(
+		h.getOtelContext(context.Background(), r), "status", trace.WithSpanKind(trace.SpanKindServer),
+	)
 	defer span.End()
 
 	id, err := uuid.Parse(r.URL.Query().Get("id"))

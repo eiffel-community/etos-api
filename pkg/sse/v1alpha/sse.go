@@ -82,7 +82,9 @@ func (h SSEHandler) Selftest(w http.ResponseWriter, r *http.Request, _ httproute
 
 // Subscribe subscribes to an ETOS suite runner instance and gets logs and events from it and
 // writes them to a channel.
-func (h SSEHandler) Subscribe(ch chan<- events.Event, logger *logrus.Entry, ctx context.Context, counter int, identifier string, url string) {
+func (h SSEHandler) Subscribe(
+	ch chan<- events.Event, logger *logrus.Entry, ctx context.Context, counter int, identifier string, url string,
+) {
 	defer close(ch)
 
 	tick := time.NewTicker(1 * time.Second)

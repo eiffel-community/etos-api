@@ -55,7 +55,9 @@ type ExecutorSpec struct {
 }
 
 // NewExecutorSpec creates a new ExecutorSpec
-func NewExecutorSpec(url string, etosIdentifier string, testRunner string, environment map[string]string, otelCtx context.Context) ExecutorSpec {
+func NewExecutorSpec(
+	url string, etosIdentifier string, testRunner string, environment map[string]string, otelCtx context.Context,
+) ExecutorSpec {
 	id := uuid.New()
 
 	headers := make(map[string]string)

@@ -26,7 +26,7 @@ type Event struct {
 	ID       int    `json:"id"`
 	Event    string `json:"event"`
 	Data     string
-	JSONData interface{} `json:"data"`
+	JSONData any `json:"data"`
 }
 
 // New creates a new Event from a slice of bytes
