@@ -32,6 +32,8 @@ env:
   REPOSITORY_OWNER: eiffel-community
   ETOS_REPOSITORY: etos
   ETOS_API_REPOSITORY: etos-api
+  # Qualify bare "#N" references so that they link to this repository and not to the etos repository.
+  QUALIFY_REFS: 's,(^|[^[:alnum:]_/.-])#([0-9]+),\1${{ github.repository }}#\2,g'
 
 jobs:
   update-etos-defaults:
@@ -41,7 +43,7 @@ jobs:
     - name: Get commit metadata
       run: |
         COMMIT_MESSAGE=$(git log -1 --pretty=%B)
-        COMMIT_MESSAGE_HEADER=$(git log -1 --pretty=%B | head -n 1)
+        COMMIT_MESSAGE_HEADER=$(git log -1 --pretty=%B | head -n 1 | sed -E "$QUALIFY_REFS")
         echo "COMMIT_MESSAGE_HEADER=${COMMIT_MESSAGE_HEADER}" >> $GITHUB_ENV
         echo "COMMIT=${{ github.sha }}" >> $GITHUB_ENV
     - name: Get commit message
@@ -51,7 +53,7 @@ jobs:
       run: |
         {
           echo 'COMMIT_MESSAGE<<EOF'
-          git log -1 --pretty=%B
+          git log -1 --pretty=%B | sed -E "$QUALIFY_REFS"
           echo EOF
         } >> "$GITHUB_ENV"
     - name: Generate a token
