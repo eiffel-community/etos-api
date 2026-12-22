@@ -181,7 +181,10 @@ class TestV1Beta1Router(TestCase):
         """Recover the same run after response loss or a concurrent create conflict."""
         body = {"artifact_identity": "pkg:x/y", "test_suite_url": "http://localhost/suite.yaml"}
         path = "/api/v1beta1/testrun"
-        headers = {"Idempotency-Key": str(uuid4())}
+        headers = {
+            "Idempotency-Key": str(uuid4()),
+            "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+        }
         artifact = Artifact(artifact_id=str(uuid4()), identity="pkg:x/y")
         with (
             patch(
@@ -204,6 +207,13 @@ class TestV1Beta1Router(TestCase):
             self.assertEqual(first.status_code, 200, first.text)
             self.assertNotEqual(first.json()["tercc"], headers["Idempotency-Key"])
             created = client.create.call_args.args[0]
+            self.assertEqual(
+                first.json()["traceparent"].split("-")[1], headers["traceparent"].split("-")[1]
+            )
+            self.assertEqual(
+                created.metadata.annotations["etos.eiffel-community.github.io/traceparent"],
+                first.json()["traceparent"],
+            )
             self.assertIsNone(created.metadata.generateName)
             self.assertRegex(created.metadata.name, r"^testsuite-[0-9a-f]{32}$")
             client.get.assert_called_once_with(created.metadata.name)

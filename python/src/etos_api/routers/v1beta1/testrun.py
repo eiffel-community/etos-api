@@ -53,6 +53,7 @@ from .utilities import convert_to_rfc1123, wait_for_artifact_created
 
 REQUEST_FINGERPRINT = "etos.eiffel-community.github.io/start-request-fingerprint"
 START_EVENT_REPOSITORY = "etos.eiffel-community.github.io/start-event-repository"
+TRACEPARENT = "etos.eiffel-community.github.io/traceparent"
 
 
 @dataclass(frozen=True)
@@ -247,6 +248,7 @@ class TestRun:
             artifact_id=spec["artifact"],
             artifact_identity=spec["identity"],
             event_repository=annotations[START_EVENT_REPOSITORY],
+            traceparent=annotations.get(TRACEPARENT),
         )
 
     async def create(
@@ -286,7 +288,7 @@ class TestRun:
 
         annotations = {}
         if carrier.get("traceparent"):
-            annotations["etos.eiffel-community.github.io/traceparent"] = carrier["traceparent"]
+            annotations[TRACEPARENT] = carrier["traceparent"]
         if carrier.get("baggage"):
             annotations["etos.eiffel-community.github.io/baggage"] = carrier["baggage"]
         event_repository = self.etos_library.debug.graphql_server
@@ -347,6 +349,7 @@ class TestRun:
             artifact_id=artifact.artifact_id,
             artifact_identity=artifact.identity,
             event_repository=event_repository,
+            traceparent=carrier.get("traceparent"),
         )
 
     async def delete(self, suite_id: str) -> bool:

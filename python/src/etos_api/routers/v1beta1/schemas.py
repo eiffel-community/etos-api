@@ -109,6 +109,8 @@ class StartTestrunResponse(TestrunResponse):
     tercc: UUID
     artifact_id: UUID
     artifact_identity: str
+    # W3C trace context of the testrun, for clients to pass on to the SSE server.
+    traceparent: Optional[str] = None
 
 
 class AbortTestrunResponse(TestrunResponse):
