@@ -37,6 +37,7 @@ from etos_api.library.opentelemetry import context
 from etos_api.library.utilities import sync_to_async
 
 from .schemas import AbortTestrunResponse, StartTestrunRequest, StartTestrunResponse
+from .start_abort import StartAbort
 from .testrun import IdempotentStart, TestRun
 
 ETOSV1BETA1 = FastAPI(
@@ -53,6 +54,10 @@ START_LABELS = {"endpoint": API, "operation": OPERATIONS.start_testrun.name}
 # we don't want to set the actual value in the metrics label since that would create
 # a high cardinality metric. Therefore we use the literal string "{suite_id}".
 STOP_LABELS = {"endpoint": f"{API}/{{suite_id}}", "operation": OPERATIONS.stop_testrun.name}
+ABORT_START_LABELS = {
+    "endpoint": f"{API}/start/{{idempotency_key}}",
+    "operation": OPERATIONS.stop_testrun.name,
+}
 SUBSUITE_LABELS = {
     "endpoint": f"{API}/{{sub_suite_id}}",
     "operation": OPERATIONS.get_subsuite.name,
@@ -105,6 +110,28 @@ async def abort_testrun(
         return await _abort(suite_id, span)
 
 
+@ETOSV1BETA1.delete(
+    "/testrun/start/{idempotency_key}", tags=["etos"], response_model=AbortTestrunResponse
+)
+@COUNT_REQUESTS(ABORT_START_LABELS, LOGGER, ETOSV1BETA1.version)
+async def abort_start(
+    idempotency_key: UUID4, ctx: Annotated[otel_context.Context, Depends(context)]
+) -> dict:
+    """Abort a keyed start request, including one that has not returned a suite ID yet.
+
+    The abort is remembered, so a start request that is still running will not
+    leave a TestRun behind. Aborting is idempotent and succeeds even if no TestRun exists.
+
+    :param idempotency_key: The Idempotency-Key header value of the start request.
+    :param ctx: OpenTelemetry context with extracted headers.
+    :return: JSON dictionary with response.
+    """
+    with TRACER.start_as_current_span("abort-etos-start", context=ctx):
+        marker = StartAbort(IdempotentStart.hash_key(idempotency_key))
+        await sync_to_async(marker.abort)
+        return {"message": f"Abort triggered for start request: {idempotency_key}."}
+
+
 # The key {suite_id} is supposed to indicate that this is a path parameter, but
 # we don't want to set the actual value in the metrics label since that would create
 # a high cardinality metric. Therefore we use the literal string "{sub_suite_id}".
@@ -148,6 +175,8 @@ async def _create_testrun(
     :return: The start response.
     """
     testrun = TestRun(span)
+    marker = None if start is None else StartAbort(start.key_hash)
+    await _raise_if_aborted(marker)
 
     download_started = perf_counter()
     try:
@@ -202,7 +231,23 @@ async def _create_testrun(
             suite.dataset.update(dataset)
 
     artifact = await testrun.wait_for_artifact(str(etos.artifact_id), etos.artifact_identity)
-    return await testrun.create(ctx, etos, artifact, testrun_spec, start=start)
+    await _raise_if_aborted(marker)
+    response = await testrun.create(ctx, etos, artifact, testrun_spec, start=start)
+    # An abort that arrived while the TestRun was created may have missed it.
+    if marker is not None and await sync_to_async(marker.aborted):
+        await sync_to_async(marker.delete_testruns)
+        raise HTTPException(status_code=409, detail="The start request was aborted")
+    return response
+
+
+async def _raise_if_aborted(marker: StartAbort | None) -> None:
+    """Stop a keyed start request if the client has aborted it.
+
+    :param marker: Abort marker for the start request, None if the request has no key.
+    :raises HTTPException: If the start request has been aborted.
+    """
+    if marker is not None and await sync_to_async(marker.aborted):
+        raise HTTPException(status_code=409, detail="The start request was aborted")
 
 
 async def _abort(suite_id: str, span: Span) -> dict:

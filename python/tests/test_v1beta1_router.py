@@ -17,6 +17,7 @@
 
 import logging
 import sys
+from datetime import datetime, timedelta, timezone
 from unittest import TestCase
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
@@ -27,6 +28,7 @@ from kubernetes.dynamic.exceptions import ConflictError, NotFoundError
 
 from etos_api.main import APP
 from etos_api.routers.v1beta1.schemas import StartTestrunRequest, StartTestrunResponse
+from etos_api.routers.v1beta1.start_abort import START_KEY_LABEL, StartAbort
 from etos_api.routers.v1beta1.testrun import Artifact, IdempotentStart
 
 logging.basicConfig(level=logging.DEBUG, stream=sys.stdout)
@@ -195,6 +197,10 @@ class TestV1Beta1Router(TestCase):
             ),
             patch("etos_api.routers.v1beta1.testrun.Kubernetes") as kubernetes,
             patch("etos_api.routers.v1beta1.testrun.TestRunClient") as client_class,
+            patch(
+                "etos_api.routers.v1beta1.router.StartAbort",
+                **{"return_value.aborted.return_value": False},
+            ),
         ):
             kubernetes.return_value.namespace = "etos-test"
             client = client_class.return_value
@@ -206,6 +212,9 @@ class TestV1Beta1Router(TestCase):
             created = client.create.call_args.args[0]
             self.assertIsNone(created.metadata.generateName)
             self.assertRegex(created.metadata.name, r"^testsuite-[0-9a-f]{32}$")
+            self.assertEqual(
+                created.metadata.labels[START_KEY_LABEL], created.metadata.name.rsplit("-", 1)[1]
+            )
             client.get.assert_called_once_with(created.metadata.name)
             stored = Mock()
             stored.to_dict.return_value = created.model_dump()
@@ -253,3 +262,112 @@ class TestV1Beta1Router(TestCase):
         name = start.name_for_suite("A" * 29 + " /" + "B" * 40)
         self.assertRegex(name, r"^a{29}-[0-9a-f]{32}$")
         self.assertEqual(start.name_for_suite("!!!"), "testrun-" + name.rsplit("-", 1)[1])
+
+    def _keyed_start(self, aborted: list[bool]) -> tuple:
+        """Send a keyed start request while the abort marker reports the given states.
+
+        :param aborted: Values returned by successive abort marker checks.
+        :return: The response, the TestRun.create mock and the abort marker mock.
+        """
+        artifact = Artifact(artifact_id=str(uuid4()), identity="pkg:x/y")
+        with (
+            patch(
+                "etos_api.routers.v1beta1.testrun.TestRun.download_suite",
+                AsyncMock(return_value=_test_suite([None])),
+            ),
+            patch("etos_api.routers.v1beta1.testrun.TestRun.validate_test_runners", AsyncMock()),
+            patch(
+                "etos_api.routers.v1beta1.testrun.TestRun.wait_for_artifact",
+                AsyncMock(return_value=artifact),
+            ),
+            patch("etos_api.routers.v1beta1.testrun.TestRun.replay", return_value=None),
+            patch(
+                "etos_api.routers.v1beta1.testrun.TestRun.create",
+                AsyncMock(
+                    return_value=StartTestrunResponse(
+                        tercc=uuid4(),
+                        artifact_id=artifact.artifact_id,
+                        artifact_identity=artifact.identity,
+                        event_repository="http://localhost",
+                    )
+                ),
+            ) as create,
+            patch("etos_api.routers.v1beta1.router.StartAbort") as marker_class,
+        ):
+            marker_class.return_value.aborted.side_effect = aborted
+            response = self.client.post(
+                "/api/v1beta1/testrun",
+                headers={"Idempotency-Key": str(uuid4())},
+                json={"artifact_identity": "pkg:x/y", "test_suite_url": "http://localhost/s.yaml"},
+            )
+        return response, create, marker_class.return_value
+
+    def test_aborted_start_does_not_create_a_testrun(self) -> None:
+        """Reject a keyed start that was aborted before it reached TestRun creation."""
+        for aborted in ([True], [False, True]):
+            response, create, marker = self._keyed_start(aborted)
+            self.assertEqual(response.status_code, 409, response.text)
+            create.assert_not_awaited()
+            marker.delete_testruns.assert_not_called()
+
+    def test_abort_during_creation_removes_the_testrun(self) -> None:
+        """Delete the TestRun if the abort arrived while it was being created."""
+        response, create, marker = self._keyed_start([False, False, True])
+        self.assertEqual(response.status_code, 409, response.text)
+        create.assert_awaited_once()
+        marker.delete_testruns.assert_called_once()
+
+    def test_abort_start_marks_and_deletes_by_key(self) -> None:
+        """Write the abort marker before deleting TestRuns with the start key label."""
+        key = uuid4()
+        key_hash = IdempotentStart.hash_key(key)
+        now = datetime.now(timezone.utc)
+        expired = Mock()
+        expired.metadata.name = "etos-start-abort-old"
+        expired.spec.acquire_time = now - timedelta(days=2)
+        expired.spec.lease_duration_seconds = 86400
+        with (
+            patch("etos_api.routers.v1beta1.start_abort.Kubernetes") as kubernetes,
+            patch("etos_api.routers.v1beta1.start_abort.TestRunClient") as client_class,
+            patch("etos_api.routers.v1beta1.start_abort.k8s.CoordinationV1Api") as api_class,
+        ):
+            kubernetes.return_value.namespace = "etos-test"
+            client_class.return_value.namespace = "etos-test"
+            leases = api_class.return_value
+            calls = Mock()
+            calls.attach_mock(leases.create_namespaced_lease, "create")
+            calls.attach_mock(client_class.return_value.client.delete, "delete")
+            leases.create_namespaced_lease.side_effect = ApiException(status=409)
+            leases.list_namespaced_lease.return_value.items = [expired]
+
+            for _ in range(2):
+                response = self.client.delete(f"/api/v1beta1/testrun/start/{key}")
+                self.assertEqual(response.status_code, 200, response.text)
+
+        lease = leases.create_namespaced_lease.call_args.args[1]
+        self.assertEqual(lease.metadata.name, f"etos-start-abort-{key_hash}")
+        self.assertEqual(lease.metadata.labels[START_KEY_LABEL], key_hash)
+        self.assertEqual([c[0] for c in calls.mock_calls], ["create", "delete"] * 2)
+        client_class.return_value.client.delete.assert_called_with(
+            namespace="etos-test", label_selector=f"{START_KEY_LABEL}={key_hash}"
+        )
+        leases.delete_namespaced_lease.assert_called_with("etos-start-abort-old", "etos-test")
+
+    def test_abort_marker_read(self) -> None:
+        """Only an unexpired marker counts as aborted; read errors do not block starts."""
+        now = datetime.now(timezone.utc)
+        with (
+            patch("etos_api.routers.v1beta1.start_abort.Kubernetes"),
+            patch("etos_api.routers.v1beta1.start_abort.k8s.CoordinationV1Api") as api_class,
+        ):
+            read = api_class.return_value.read_namespaced_lease
+            marker = StartAbort("0" * 32)
+            for status in (404, 403):
+                read.side_effect = ApiException(status=status)
+                self.assertFalse(marker.aborted())
+            read.side_effect = None
+            read.return_value.spec.lease_duration_seconds = 86400
+            read.return_value.spec.acquire_time = now - timedelta(days=2)
+            self.assertFalse(marker.aborted())
+            read.return_value.spec.acquire_time = now
+            self.assertTrue(marker.aborted())

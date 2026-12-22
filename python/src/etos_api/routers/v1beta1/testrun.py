@@ -49,6 +49,7 @@ from etos_api.library.cluster import cluster_identity
 from etos_api.library.utilities import sync_to_async
 
 from .schemas import StartTestrunRequest, StartTestrunResponse
+from .start_abort import START_KEY_LABEL
 from .utilities import convert_to_rfc1123, wait_for_artifact_created
 
 REQUEST_FINGERPRINT = "etos.eiffel-community.github.io/start-request-fingerprint"
@@ -62,6 +63,15 @@ class IdempotentStart:
     key_hash: str
     fingerprint: str
 
+    @staticmethod
+    def hash_key(key: UUID) -> str:
+        """Hash the idempotency key for use in Kubernetes names and labels.
+
+        :param key: Client-generated key for one logical start.
+        :return: Key hash, unique per ETOS cluster.
+        """
+        return sha256(f"{cluster_identity()}:{key}".encode()).hexdigest()[:32]
+
     @classmethod
     def from_request(cls, key: UUID, request: StartTestrunRequest) -> "IdempotentStart":
         """Hash the idempotency key and validated request.
@@ -70,9 +80,8 @@ class IdempotentStart:
         :param request: Validated start request.
         :return: Key hash and canonical request fingerprint.
         """
-        name_hash = sha256(f"{cluster_identity()}:{key}".encode()).hexdigest()
         payload = dumps(request.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
-        return cls(name_hash[:32], sha256(payload.encode()).hexdigest())
+        return cls(cls.hash_key(key), sha256(payload.encode()).hexdigest())
 
     def name_for_suite(self, suite_name: str) -> str:
         """Use the suite name as a prefix for the deterministic TestRun name.
@@ -303,6 +312,7 @@ class TestRun:
                 labels={
                     "etos.eiffel-community.github.io/id": self.testrun_id,
                     "etos.eiffel-community.github.io/cluster": os.getenv("ETOS_CLUSTER", "Unknown"),
+                    **({START_KEY_LABEL: start.key_hash} if start is not None else {}),
                 },
                 annotations=annotations,
             ),
